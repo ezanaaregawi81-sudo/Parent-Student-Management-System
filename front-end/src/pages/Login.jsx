@@ -5,10 +5,7 @@ import { useAuth } from '../context/auth-context';
 import schoolLogo from '../assets/Alene.jpg';
 import './Login.css';
 
-// The public Alene High School website, linked from the portal so visitors can
-// get back to it.
-const SCHOOL_SITE_URL =
-  import.meta.env.VITE_SCHOOL_SITE_URL || 'https://alene-highschool-website.vercel.app';
+const SCHOOL_SITE_URL = import.meta.env.VITE_SCHOOL_SITE_URL;
 
 const ROLE_ROUTES = {
   ADMIN_PRINCIPAL: '/admin',
@@ -70,17 +67,15 @@ const Login = () => {
     return <Navigate to={ROLE_ROUTES[role]} replace />;
   }
 
-  const identifierLabel = selectedRole === 'STUDENT' ? 'Student ID Number' : 'Username';
-  const identifierPlaceholder =
-    selectedRole === 'STUDENT' ? 'Enter your student ID' : 'Enter your username';
-
   return (
     <div className="school-home">
       <main className="school-portal" aria-labelledby="portal-title">
         <div className="school-portal__intro">
-          <a className="school-portal__back" href={SCHOOL_SITE_URL}>
-            <ArrowLeft size={16} /> Back to Alene High School
-          </a>
+          {SCHOOL_SITE_URL && (
+            <a className="school-portal__back" href={SCHOOL_SITE_URL}>
+              <ArrowLeft size={16} /> Back to Alene High School
+            </a>
+          )}
           <div className="school-eyebrow school-eyebrow--light">
             <span className="school-eyebrow__rule" />
             <span>Alene school portal</span>
@@ -127,7 +122,7 @@ const Login = () => {
               </div>
             </fieldset>
 
-            <label className="school-form-label" htmlFor="portal-identifier">{identifierLabel}</label>
+            <label className="school-form-label" htmlFor="portal-identifier">Username</label>
             <input
               id="portal-identifier"
               className="school-form-input"
@@ -136,7 +131,7 @@ const Login = () => {
               required
               value={identifier}
               onChange={(event) => setIdentifier(event.target.value)}
-              placeholder={identifierPlaceholder}
+              placeholder="Enter your username"
             />
 
             <label className="school-form-label" htmlFor="portal-password">Password</label>

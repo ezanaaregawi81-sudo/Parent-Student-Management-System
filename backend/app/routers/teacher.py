@@ -1,48 +1,31 @@
-import os
-import sys
-
-# Ensure root directory is in sys.path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
-
 from datetime import date
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel, EmailStr
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from typing import Optional, List
 
-try:
-    from backend.app.database import get_db
-    from backend.app.models import (
-        User,
-        UserRole,
-        StudentProfile,
-        DisciplineReview,
-        DisciplineStatus,
-        ReportCard,
-        ReportCardStatus,
-        Course,
-        CourseEnrollment,
-        TeacherProfile,
-    )
-    from backend.app.auth_utils import get_current_user, require_roles
-except ImportError:
-    from app.database import get_db
-    from app.models import (
-        User,
-        UserRole,
-        StudentProfile,
-        DisciplineReview,
-        DisciplineStatus,
-        ReportCard,
-        ReportCardStatus,
-        Course,
-        CourseEnrollment,
-        TeacherProfile,
-    )
-    from app.auth_utils import get_current_user, require_roles
+from app.auth_utils import require_roles
+from app.database import get_db
+from app.models import (
+    Course,
+    CourseEnrollment,
+    DisciplineReview,
+    DisciplineStatus,
+    ReportCard,
+    ReportCardStatus,
+    StudentProfile,
+    TeacherProfile,
+    User,
+    UserRole,
+)
+from app.schemas import Category, Grade, LongText, OptionalLongText, Phone, Subject, Term
 
 router = APIRouter(prefix="/api/teacher", tags=["Teacher Portal"])
+
+teacher_only = require_roles([UserRole.TEACHER])
 
 
 def teacher_has_course(
@@ -60,30 +43,75 @@ def teacher_has_course(
         )
     )
     if subject is not None:
-        query = query.filter(Course.subject.ilike(subject.strip()))
+        query = query.filter(func.lower(Course.subject) == subject.strip().lower())
     return query.first() is not None
 
 
 class DisciplineCreateRequest(BaseModel):
     student_id: int
-    category: str
-    description: str
+    category: Category
+    description: LongText
     incident_date: Optional[date] = None
-    status: Optional[DisciplineStatus] = DisciplineStatus.DRAFT
+    status: Literal["DRAFT", "PENDING_ADMIN_REVIEW"] = "DRAFT"
+
+
+class DisciplineUpdateRequest(BaseModel):
+    category: Category
+    description: LongText
+    incident_date: date
 
 
 class ReportCardUpsertRequest(BaseModel):
     student_id: int
-    term: str
-    subject: str
-    grade: str
-    teacher_comments: Optional[str] = None
+    term: Term
+    subject: Subject
+    grade: Grade
+    teacher_comments: Optional[OptionalLongText] = None
 
 
 class TeacherProfileUpdateRequest(BaseModel):
-    phone: str
-    contact_email: Optional[str] = None
-    bio: Optional[str] = None
+    phone: Phone
+    contact_email: Optional[EmailStr] = None
+    bio: Optional[OptionalLongText] = None
+
+
+def serialize_discipline(review: DisciplineReview) -> dict:
+    return {
+        "id": review.id,
+        "student_id": review.student_id,
+        "student_name": review.student.user.full_name if review.student and review.student.user else "",
+        "category": review.category,
+        "description": review.description,
+        "incident_date": str(review.incident_date),
+        "status": review.status.value,
+        "admin_note": review.admin_note,
+    }
+
+
+def ensure_not_future(incident_date: date) -> None:
+    if incident_date > date.today():
+        raise HTTPException(status_code=400, detail="The incident date cannot be in the future.")
+
+
+def get_own_review(db: Session, teacher: User, review_id: int) -> DisciplineReview:
+    review = (
+        db.query(DisciplineReview)
+        .filter(DisciplineReview.id == review_id, DisciplineReview.logged_by_teacher_id == teacher.id)
+        .first()
+    )
+    if not review:
+        raise HTTPException(status_code=404, detail=f"Discipline note with ID {review_id} not found.")
+    return review
+
+
+def get_own_draft(db: Session, teacher: User, review_id: int) -> DisciplineReview:
+    review = get_own_review(db, teacher, review_id)
+    if review.status != DisciplineStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft notes can be changed. This note is already with the principal.",
+        )
+    return review
 
 
 @router.get("/my-students")
@@ -91,10 +119,6 @@ def get_teacher_students(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles([UserRole.TEACHER, UserRole.ADMIN_PRINCIPAL])),
 ):
-    """
-    List all students enrolled in classes taught by or assigned to the teacher.
-    Allows teachers to select students when logging discipline entries or report cards.
-    """
     students_query = db.query(StudentProfile)
     if current_user.role == UserRole.TEACHER:
         students_query = (
@@ -111,34 +135,40 @@ def get_teacher_students(
         )
     students = students_query.all()
 
-    formatted_students = []
-    for student in students:
-        formatted_students.append(
-            {
-                "student_id": student.id,
-                "user_id": student.user_id,
-                "full_name": student.user.full_name if student.user else "Unknown Student",
-                "email": student.user.email if student.user else "",
-                "grade_level": student.grade_level,
-                "parent_name": student.parent.full_name if student.parent else "No Parent Linked",
-                "parent_email": student.parent.email if student.parent else "",
-            }
-        )
+    return [
+        {
+            "student_id": student.id,
+            "user_id": student.user_id,
+            "full_name": student.user.full_name if student.user else "Unknown Student",
+            "email": student.user.email if student.user else "",
+            "grade_level": student.grade_level,
+            "parent_name": student.parent.full_name if student.parent else "No Parent Linked",
+            "parent_email": student.parent.email if student.parent else "",
+        }
+        for student in students
+    ]
 
-    return formatted_students
+
+@router.get("/discipline")
+def list_my_discipline_notes(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(teacher_only),
+):
+    reviews = (
+        db.query(DisciplineReview)
+        .filter(DisciplineReview.logged_by_teacher_id == current_user.id)
+        .order_by(DisciplineReview.incident_date.desc(), DisciplineReview.id.desc())
+        .all()
+    )
+    return [serialize_discipline(review) for review in reviews]
 
 
 @router.post("/discipline")
 def create_discipline_review(
     data: DisciplineCreateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles([UserRole.TEACHER])),
+    current_user: User = Depends(teacher_only),
 ):
-    """
-    Allows a teacher to log a discipline incident draft or submit for admin review.
-    Approval workflow: Teachers can ONLY create status 'DRAFT' or 'PENDING_ADMIN_REVIEW'.
-    Teachers cannot publish directly to 'APPROVED_PUBLISHED'.
-    """
     student = db.query(StudentProfile).filter(StudentProfile.id == data.student_id).first()
     if not student:
         raise HTTPException(
@@ -152,22 +182,16 @@ def create_discipline_review(
             detail="You may only log incidents for students enrolled in your courses.",
         )
 
-    # Teachers can ONLY set status to DRAFT or PENDING_ADMIN_REVIEW
-    if data.status == DisciplineStatus.APPROVED_PUBLISHED:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Teachers cannot directly publish discipline logs. Status must be 'DRAFT' or 'PENDING_ADMIN_REVIEW'.",
-        )
-
-    log_date = data.incident_date if data.incident_date else date.today()
+    incident_date = data.incident_date or date.today()
+    ensure_not_future(incident_date)
 
     new_log = DisciplineReview(
         student_id=data.student_id,
         logged_by_teacher_id=current_user.id,
-        incident_date=log_date,
+        incident_date=incident_date,
         category=data.category,
         description=data.description,
-        status=data.status if data.status else DisciplineStatus.DRAFT,
+        status=DisciplineStatus(data.status),
     )
 
     db.add(new_log)
@@ -176,31 +200,94 @@ def create_discipline_review(
 
     return {
         "message": "Discipline review log created successfully.",
-        "discipline_review": {
-            "id": new_log.id,
-            "student_id": new_log.student_id,
-            "student_name": new_log.student.user.full_name if new_log.student and new_log.student.user else "",
-            "logged_by_teacher": current_user.full_name,
-            "category": new_log.category,
-            "description": new_log.description,
-            "incident_date": str(new_log.incident_date),
-            "status": new_log.status.value,
-        },
+        "discipline_review": {**serialize_discipline(new_log), "logged_by_teacher": current_user.full_name},
     }
+
+
+@router.put("/discipline/{review_id}")
+def update_discipline_draft(
+    review_id: int,
+    data: DisciplineUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(teacher_only),
+):
+    review = get_own_draft(db, current_user, review_id)
+    ensure_not_future(data.incident_date)
+    review.category = data.category
+    review.description = data.description
+    review.incident_date = data.incident_date
+    db.commit()
+    db.refresh(review)
+    return serialize_discipline(review)
+
+
+@router.patch("/discipline/{review_id}/submit")
+def submit_discipline_draft(
+    review_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(teacher_only),
+):
+    review = get_own_draft(db, current_user, review_id)
+    if not teacher_has_course(db, current_user.id, review.student):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This student is no longer enrolled in any of your courses.",
+        )
+    review.status = DisciplineStatus.PENDING_ADMIN_REVIEW
+    db.commit()
+    db.refresh(review)
+    return serialize_discipline(review)
+
+
+@router.delete("/discipline/{review_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_discipline_draft(
+    review_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(teacher_only),
+):
+    db.delete(get_own_draft(db, current_user, review_id))
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/report-cards")
+def list_my_report_cards(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(teacher_only),
+):
+    cards = (
+        db.query(ReportCard)
+        .join(CourseEnrollment, CourseEnrollment.student_id == ReportCard.student_id)
+        .join(Course, Course.id == CourseEnrollment.course_id)
+        .filter(
+            Course.teacher_id == current_user.id,
+            func.lower(Course.subject) == func.lower(ReportCard.subject),
+        )
+        .distinct()
+        .order_by(ReportCard.term, ReportCard.subject)
+        .all()
+    )
+    return [
+        {
+            "id": card.id,
+            "student_id": card.student_id,
+            "student_name": card.student.user.full_name if card.student and card.student.user else "",
+            "term": card.term,
+            "subject": card.subject,
+            "grade": card.grade,
+            "teacher_comments": card.teacher_comments,
+            "status": card.status.value,
+        }
+        for card in cards
+    ]
 
 
 @router.post("/report-card")
 def submit_report_card(
     data: ReportCardUpsertRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles([UserRole.TEACHER])),
+    current_user: User = Depends(teacher_only),
 ):
-    """
-    Allows a teacher to submit a grade for a student's term/subject.
-    If a report card already exists for the same student + term + subject, it is updated instead
-    of creating a duplicate row. Newly submitted grades are marked TEACHER_SUBMITTED,
-    awaiting admin approval before parents can view them.
-    """
     student = db.query(StudentProfile).filter(StudentProfile.id == data.student_id).first()
     if not student:
         raise HTTPException(
@@ -214,60 +301,37 @@ def submit_report_card(
             detail="You may only submit grades for subjects you teach to that student.",
         )
 
-    if not data.term.strip() or not data.subject.strip() or not data.grade.strip():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Term, subject, and grade are all required fields.",
+    def find_existing():
+        return (
+            db.query(ReportCard)
+            .filter(
+                ReportCard.student_id == data.student_id,
+                ReportCard.term == data.term,
+                ReportCard.subject == data.subject,
+            )
+            .first()
         )
 
     # Upsert: one report card per student, term and subject
-    existing_report_card = (
-        db.query(ReportCard)
-        .filter(
-            ReportCard.student_id == data.student_id,
-            ReportCard.term == data.term.strip(),
-            ReportCard.subject == data.subject.strip(),
-        )
-        .first()
-    )
-
-    if existing_report_card:
-        existing_report_card.grade = data.grade.strip()
-        existing_report_card.teacher_comments = data.teacher_comments
-        existing_report_card.status = ReportCardStatus.TEACHER_SUBMITTED
-        db.commit()
-        db.refresh(existing_report_card)
-        report_card = existing_report_card
-    else:
-        report_card = ReportCard(
-            student_id=data.student_id,
-            term=data.term.strip(),
-            subject=data.subject.strip(),
-            grade=data.grade.strip(),
-            teacher_comments=data.teacher_comments,
-            status=ReportCardStatus.TEACHER_SUBMITTED,
-        )
+    report_card = find_existing()
+    if report_card is None:
+        report_card = ReportCard(student_id=data.student_id, term=data.term, subject=data.subject)
         db.add(report_card)
-        try:
-            db.commit()
-        except IntegrityError:
-            db.rollback()
-            report_card = (
-                db.query(ReportCard)
-                .filter(
-                    ReportCard.student_id == data.student_id,
-                    ReportCard.term == data.term.strip(),
-                    ReportCard.subject == data.subject.strip(),
-                )
-                .first()
-            )
-            if report_card is None:
-                raise
-            report_card.grade = data.grade.strip()
-            report_card.teacher_comments = data.teacher_comments
-            report_card.status = ReportCardStatus.TEACHER_SUBMITTED
-            db.commit()
-        db.refresh(report_card)
+    report_card.grade = data.grade
+    report_card.teacher_comments = data.teacher_comments or None
+    report_card.status = ReportCardStatus.TEACHER_SUBMITTED
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        report_card = find_existing()
+        if report_card is None:
+            raise
+        report_card.grade = data.grade
+        report_card.teacher_comments = data.teacher_comments or None
+        report_card.status = ReportCardStatus.TEACHER_SUBMITTED
+        db.commit()
+    db.refresh(report_card)
 
     return {
         "message": "Report card submitted successfully.",
@@ -287,13 +351,8 @@ def submit_report_card(
 @router.get("/my-profile")
 def get_my_teacher_profile(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles([UserRole.TEACHER])),
+    current_user: User = Depends(teacher_only),
 ):
-    """
-    Returns the teacher's public-facing profile (phone, optional contact email, bio)
-    that parents/students see on the Course Load page. Returns nulls if the teacher
-    hasn't set one up yet.
-    """
     profile = (
         db.query(TeacherProfile)
         .filter(TeacherProfile.user_id == current_user.id)
@@ -314,44 +373,20 @@ def get_my_teacher_profile(
 def update_my_teacher_profile(
     data: TeacherProfileUpdateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles([UserRole.TEACHER])),
+    current_user: User = Depends(teacher_only),
 ):
-    """
-    Upserts the teacher's public-facing profile. This is what parents and students see
-    when they click into a teacher's name on the Course Load page.
-    """
-    clean_phone = data.phone.strip()
-    if not clean_phone:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Phone number is required.",
-        )
-
-    clean_email = data.contact_email.strip() if data.contact_email else None
-    if clean_email and ("@" not in clean_email or "." not in clean_email.split("@")[-1]):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please provide a valid contact email address, or leave it blank.",
-        )
-
     profile = (
         db.query(TeacherProfile)
         .filter(TeacherProfile.user_id == current_user.id)
         .first()
     )
-
-    if profile:
-        profile.phone = clean_phone
-        profile.contact_email = clean_email
-        profile.bio = data.bio.strip() if data.bio else None
-    else:
-        profile = TeacherProfile(
-            user_id=current_user.id,
-            phone=clean_phone,
-            contact_email=clean_email,
-            bio=data.bio.strip() if data.bio else None,
-        )
+    if profile is None:
+        profile = TeacherProfile(user_id=current_user.id)
         db.add(profile)
+
+    profile.phone = data.phone
+    profile.contact_email = data.contact_email or None
+    profile.bio = data.bio or None
 
     db.commit()
     db.refresh(profile)

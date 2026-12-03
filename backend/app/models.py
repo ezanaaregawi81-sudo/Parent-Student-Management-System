@@ -1,12 +1,7 @@
-import os
-import sys
-
-# Ensure root directory is in sys.path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
-
 import enum
 from datetime import date
 from sqlalchemy import (
+    Boolean,
     Column,
     Integer,
     String,
@@ -15,15 +10,12 @@ from sqlalchemy import (
     Enum as SQLEnum,
     ForeignKey,
     UniqueConstraint,
+    false,
+    true,
 )
 from sqlalchemy.orm import relationship
 
-try:
-    from backend.app.database import Base
-except ImportError:
-    from app.database import Base
-
-
+from app.database import Base
 
 
 class UserRole(str, enum.Enum):
@@ -54,8 +46,10 @@ class User(Base):
     full_name = Column(String, nullable=False)
     email = Column(String, unique=True, index=True, nullable=False)
     role = Column(SQLEnum(UserRole), nullable=False)
+    is_active = Column(Boolean, nullable=False, default=True, server_default=true())
+    must_change_password = Column(Boolean, nullable=False, default=False, server_default=false())
+    token_version = Column(Integer, nullable=False, default=0, server_default="0")
 
-    # Relationships
     student_profile = relationship(
         "StudentProfile",
         foreign_keys="StudentProfile.user_id",
@@ -94,7 +88,6 @@ class StudentProfile(Base):
     grade_level = Column(String, nullable=False)
     pending_bio_changes = Column(Text, nullable=True)
 
-    # Relationships
     user = relationship(
         "User",
         foreign_keys=[user_id],
@@ -136,8 +129,8 @@ class DisciplineReview(Base):
         default=DisciplineStatus.DRAFT,
         nullable=False,
     )
+    admin_note = Column(Text, nullable=True)
 
-    # Relationships
     student = relationship(
         "StudentProfile",
         back_populates="discipline_reviews",
@@ -172,7 +165,6 @@ class ReportCard(Base):
         nullable=False,
     )
 
-    # Relationships
     student = relationship(
         "StudentProfile",
         back_populates="report_cards",
@@ -188,7 +180,6 @@ class Course(Base):
     grade_level = Column(String, nullable=False)
     teacher_id = Column(Integer, ForeignKey("users.id"), nullable=True)
 
-    # Relationships
     teacher = relationship(
         "User",
         foreign_keys=[teacher_id],
@@ -228,7 +219,6 @@ class TeacherProfile(Base):
     contact_email = Column(String, nullable=True)
     bio = Column(Text, nullable=True)
 
-    # Relationships
     user = relationship(
         "User",
         foreign_keys=[user_id],

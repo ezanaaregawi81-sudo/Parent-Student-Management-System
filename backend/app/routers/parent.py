@@ -1,45 +1,22 @@
-import os
-import sys
-
-# Ensure root directory is in sys.path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
-
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from typing import List
 
-try:
-    from backend.app.database import get_db
-    from backend.app.models import (
-        User,
-        UserRole,
-        StudentProfile,
-        DisciplineReview,
-        DisciplineStatus,
-        ReportCard,
-        ReportCardStatus,
-        Course,
-        CourseEnrollment,
-    )
-    from backend.app.auth_utils import get_current_user, require_roles
-except ImportError:
-    from app.database import get_db
-    from app.models import (
-        User,
-        UserRole,
-        StudentProfile,
-        DisciplineReview,
-        DisciplineStatus,
-        ReportCard,
-        ReportCardStatus,
-        Course,
-        CourseEnrollment,
-    )
-    from app.auth_utils import get_current_user, require_roles
+from app.auth_utils import require_roles
+from app.database import get_db
+from app.models import (
+    Course,
+    CourseEnrollment,
+    DisciplineReview,
+    DisciplineStatus,
+    ReportCard,
+    ReportCardStatus,
+    StudentProfile,
+    User,
+    UserRole,
+)
 
 
 def format_course(course: Course) -> dict:
-    """Shared formatter: builds a course + teacher contact card for the Course Load view."""
     teacher = course.teacher
     profile = teacher.teacher_profile if teacher else None
 
@@ -70,11 +47,6 @@ def get_parent_children(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles([UserRole.PARENT])),
 ):
-    """
-    Fetch all student profiles linked to the current logged-in parent user.
-    Enforces data scoping: PARENT can ONLY view students linked via parent_id == current_user.id.
-    """
-    # Query student profiles where parent_id matches the logged-in parent's ID
     children = (
         db.query(StudentProfile)
         .filter(StudentProfile.parent_id == current_user.id)
@@ -103,10 +75,6 @@ def get_child_details(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles([UserRole.PARENT])),
 ):
-    """
-    Fetch a child's complete profile, report cards, and ONLY APPROVED_PUBLISHED discipline reviews.
-    Returns 403 Forbidden if the parent attempts to view a child not linked to them.
-    """
     student_profile = (
         db.query(StudentProfile)
         .filter(StudentProfile.id == student_id)
@@ -119,7 +87,6 @@ def get_child_details(
             detail=f"Student profile with ID {student_id} not found.",
         )
 
-    # Verify if this student is actually linked to the logged-in parent
     if student_profile.parent_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -188,11 +155,6 @@ def get_child_courses(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles([UserRole.PARENT])),
 ):
-    """
-    Fetch the list of courses for the child's grade level, along with each course's
-    teacher and their public contact info. Enforces the same parent/child scoping
-    check as the other child-detail endpoints.
-    """
     student_profile = (
         db.query(StudentProfile)
         .filter(StudentProfile.id == student_id)

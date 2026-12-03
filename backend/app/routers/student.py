@@ -1,51 +1,31 @@
-import os
-import sys
-
-# Ensure root directory is in sys.path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
-
 import json
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-try:
-    from backend.app.database import get_db
-    from backend.app.models import (
-        User,
-        UserRole,
-        StudentProfile,
-        DisciplineReview,
-        DisciplineStatus,
-        ReportCard,
-        ReportCardStatus,
-        Course,
-        CourseEnrollment,
-    )
-    from backend.app.auth_utils import get_current_user, require_roles
-    from backend.app.routers.parent import format_course
-except ImportError:
-    from app.database import get_db
-    from app.models import (
-        User,
-        UserRole,
-        StudentProfile,
-        DisciplineReview,
-        DisciplineStatus,
-        ReportCard,
-        ReportCardStatus,
-        Course,
-        CourseEnrollment,
-    )
-    from app.auth_utils import get_current_user, require_roles
-    from app.routers.parent import format_course
+from app.auth_utils import require_roles
+from app.database import get_db
+from app.models import (
+    Course,
+    CourseEnrollment,
+    DisciplineReview,
+    DisciplineStatus,
+    ReportCard,
+    ReportCardStatus,
+    StudentProfile,
+    User,
+    UserRole,
+)
+from app.routers.parent import format_course
+from app.schemas import PersonName
 
 router = APIRouter(prefix="/api/student", tags=["Student Portal"])
 
 
 class BioChangeRequest(BaseModel):
-    full_name: str
-    email: str
+    full_name: PersonName
+    email: EmailStr
 
 
 @router.get("/me")
@@ -53,10 +33,6 @@ def get_my_profile(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles([UserRole.STUDENT])),
 ):
-    """
-    Fetch the profile, report cards, and ONLY APPROVED_PUBLISHED discipline reviews
-    for the currently logged-in student. Data is scoped to student_profile.user_id == current_user.id.
-    """
     student_profile = (
         db.query(StudentProfile)
         .filter(StudentProfile.user_id == current_user.id)
@@ -112,7 +88,6 @@ def get_my_profile(
         for dr in discipline_reviews
     ]
 
-    # pending_bio_changes is stored as a JSON string; return it as an object
     pending_changes = None
     if student_profile.pending_bio_changes:
         try:
@@ -139,23 +114,15 @@ def request_bio_change(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles([UserRole.STUDENT])),
 ):
-    """
-    Saves the student's requested profile edits into the pending_bio_changes column.
-    The change is NOT applied immediately - it waits for an admin to review and approve it.
-    """
-    clean_name = data.full_name.strip()
-    clean_email = data.email.strip()
-
-    if not clean_name:
+    email_taken = (
+        db.query(User)
+        .filter(func.lower(User.email) == data.email.lower(), User.id != current_user.id)
+        .first()
+    )
+    if email_taken:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Full name cannot be empty.",
-        )
-
-    if "@" not in clean_email or "." not in clean_email.split("@")[-1]:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please provide a valid email address.",
+            detail="That email address is already used by another account.",
         )
 
     student_profile = (
@@ -171,7 +138,7 @@ def request_bio_change(
         )
 
     # Held as JSON until a principal approves or rejects the request
-    pending_data = {"full_name": clean_name, "email": clean_email}
+    pending_data = {"full_name": data.full_name, "email": data.email}
     student_profile.pending_bio_changes = json.dumps(pending_data)
 
     db.commit()
@@ -188,10 +155,6 @@ def get_my_courses(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles([UserRole.STUDENT])),
 ):
-    """
-    Fetch the list of courses for the logged-in student's grade level, along with
-    each course's teacher and their public contact info.
-    """
     student_profile = (
         db.query(StudentProfile)
         .filter(StudentProfile.user_id == current_user.id)

@@ -1,15 +1,16 @@
-import { LogOut } from 'lucide-react';
+import { useState } from 'react';
+import { KeyRound, LogOut } from 'lucide-react';
 import Avatar from './Avatar';
+import ChangePasswordForm from './ChangePasswordForm';
+import Modal from './Modal';
 import schoolLogo from '../assets/Alene.jpg';
 
-/**
- * PortalLayout:
- * Shared page shell for every role dashboard, styled after the login page:
- * red school header with the Alene seal, an eyebrow + uppercase page title,
- * the dashboard content, and a red footer. `rightExtra` lets a dashboard slot
- * in extra header controls (e.g. the admin notification bell).
- */
+const headerButton =
+  'flex min-h-10 items-center gap-2 border border-white/65 px-3 text-[11px] font-extrabold uppercase tracking-[0.08em] text-white transition-colors hover:bg-white/10 cursor-pointer';
+
 const PortalLayout = ({ eyebrow, title, subtitle, user, onLogout, rightExtra, children }) => {
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
+
   return (
     <div className="flex min-h-screen flex-col bg-school-canvas text-school-ink">
       <header className="bg-school-red text-white">
@@ -39,9 +40,15 @@ const PortalLayout = ({ eyebrow, title, subtitle, user, onLogout, rightExtra, ch
               </span>
             </div>
             <button
-              onClick={onLogout}
-              className="flex min-h-10 items-center gap-2 border border-white/65 px-3 text-[11px] font-extrabold uppercase tracking-[0.08em] text-white transition-colors hover:bg-white/10 cursor-pointer"
+              type="button"
+              onClick={() => setShowPasswordModal(true)}
+              className={headerButton}
+              aria-label="Change password"
             >
+              <KeyRound size={15} />
+              <span className="hidden sm:inline">Password</span>
+            </button>
+            <button type="button" onClick={onLogout} className={headerButton}>
               <LogOut size={15} />
               <span>Sign out</span>
             </button>
@@ -67,9 +74,18 @@ const PortalLayout = ({ eyebrow, title, subtitle, user, onLogout, rightExtra, ch
       <footer className="bg-school-red text-white">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-6 text-xs sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <span className="font-extrabold uppercase tracking-[0.12em]">Alene High School</span>
-          <span className="text-white/78">Learning together, every day.</span>
+          <span className="text-white/80">Learning together, every day.</span>
         </div>
       </footer>
+
+      {showPasswordModal && (
+        <Modal title="Change password" onClose={() => setShowPasswordModal(false)}>
+          <p className="text-xs text-school-muted">
+            Changing your password signs you out on every other device.
+          </p>
+          <ChangePasswordForm />
+        </Modal>
+      )}
     </div>
   );
 };

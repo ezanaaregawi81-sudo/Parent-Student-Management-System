@@ -2,13 +2,6 @@ import { useState } from 'react';
 import { Mail, Phone, Clock, BookOpen } from 'lucide-react';
 import Avatar from './Avatar';
 
-/**
- * TeacherPopover:
- * Wraps a trigger element (a teacher's name or avatar). On hover, shows a
- * smooth popover card with the teacher's full contact profile.
- * Used in the Parent Dashboard contact/course section and the Student
- * course/teacher list.
- */
 const TeacherPopover = ({ teacher, children }) => {
   const [open, setOpen] = useState(false);
 

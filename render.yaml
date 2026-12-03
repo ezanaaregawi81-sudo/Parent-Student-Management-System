@@ -17,6 +17,8 @@ services:
     envVars:
       - key: ENVIRONMENT
         value: production
+      - key: PYTHON_VERSION
+        value: 3.12.8
       - key: DATABASE_URL
         fromDatabase:
           name: school-system-db
@@ -25,3 +27,5 @@ services:
         generateValue: true
       - key: FRONTEND_URL
         sync: false
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"

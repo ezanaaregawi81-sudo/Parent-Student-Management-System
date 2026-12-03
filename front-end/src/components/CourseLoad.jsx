@@ -1,19 +1,9 @@
 import { useEffect, useState } from 'react';
-import api from '../api/api';
+import api, { errorMessage } from '../api/api';
 import { Phone, Mail, X, AlertCircle, Layers } from 'lucide-react';
 import Avatar from './Avatar';
 import TeacherPopover from './TeacherPopover';
 
-/**
- * CourseLoad Component:
- * Shows a student's enrolled courses and the teacher who leads each one.
- * Hovering a teacher's name/avatar shows a contact popover card; clicking
- * opens a full profile modal (bio, phone, optional email) in the middle
- * of the screen.
- *
- * Shared between ParentDashboard (viewing a child's courses) and StudentDashboard
- * (viewing their own courses) - only the `apiUrl` differs between the two.
- */
 const CourseLoad = ({ apiUrl }) => {
   const [courses, setCourses] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -32,7 +22,7 @@ const CourseLoad = ({ apiUrl }) => {
       } catch (err) {
         console.error('Error fetching course load:', err);
         if (!cancelled) {
-          setLoadError(err.response?.data?.detail || 'Failed to load course list.');
+          setLoadError(errorMessage(err, 'Failed to load course list.'));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -65,7 +55,7 @@ const CourseLoad = ({ apiUrl }) => {
         </div>
       ) : courses.length === 0 ? (
         <div className="py-12 text-center text-school-muted bg-school-soft border border-school-line">
-          No courses found for this grade level yet.
+          No enrolled courses yet.
         </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-4">
@@ -105,10 +95,6 @@ const CourseLoad = ({ apiUrl }) => {
   );
 };
 
-/**
- * TeacherProfileModal:
- * Full teacher profile popup shown when a course's teacher name is clicked.
- */
 const TeacherProfileModal = ({ course, onClose }) => {
   const teacher = course.teacher;
 

@@ -1,22 +1,30 @@
 import { useEffect, useState } from 'react';
-import api, { setCsrfToken } from '../api/api';
+import api, { errorMessage, setCsrfToken } from '../api/api';
 import { AuthContext } from './auth-context';
 
 const readStoredUser = () => {
   try {
-    localStorage.removeItem('token');
     const storedUser = localStorage.getItem('user');
     return storedUser ? JSON.parse(storedUser) : null;
-  } catch (error) {
-    console.error('Failed to restore the saved user profile:', error);
+  } catch {
     localStorage.removeItem('user');
     return null;
   }
 };
 
+const saveUser = (user) => {
+  if (user) localStorage.setItem('user', JSON.stringify(user));
+  else localStorage.removeItem('user');
+};
+
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(readStoredUser);
+  const [user, setUserState] = useState(readStoredUser);
   const [loading, setLoading] = useState(true);
+
+  const setUser = (next) => {
+    saveUser(next);
+    setUserState(next);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -27,19 +35,22 @@ export const AuthProvider = ({ children }) => {
         setCsrfToken(csrfResponse.data.csrf_token);
         const response = await api.get('/api/auth/me');
         if (!cancelled) {
-          setUser({
+          const restored = {
             id: response.data.user_id,
             username: response.data.username,
             role: response.data.role,
             full_name: response.data.full_name,
-          });
+            must_change_password: response.data.must_change_password,
+          };
+          saveUser(restored);
+          setUserState(restored);
         }
       } catch (error) {
         if (error.response?.status !== 401) {
           console.error('Unable to restore the authenticated session:', error);
         }
-        localStorage.removeItem('user');
-        if (!cancelled) setUser(null);
+        saveUser(null);
+        if (!cancelled) setUserState(null);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -55,24 +66,25 @@ export const AuthProvider = ({ children }) => {
     try {
       const response = await api.post('/token', { username, password });
       setCsrfToken(response.data.csrf_token);
-      const userObj = {
+      setUser({
         id: response.data.user_id,
         role: response.data.role,
         full_name: response.data.full_name,
+        must_change_password: response.data.must_change_password,
         username,
-      };
-
-      localStorage.setItem('user', JSON.stringify(userObj));
-      localStorage.removeItem('token');
-      setUser(userObj);
+      });
       return { success: true, role: response.data.role };
     } catch (error) {
-      console.error('Login error:', error);
       return {
         success: false,
-        message: error.response?.data?.detail || 'Invalid username or password',
+        message: errorMessage(error, 'Invalid username or password'),
       };
     }
+  };
+
+  const completePasswordChange = (session) => {
+    setCsrfToken(session.csrf_token);
+    setUser({ ...user, must_change_password: false });
   };
 
   const logout = async () => {
@@ -82,8 +94,6 @@ export const AuthProvider = ({ children }) => {
       console.error('Server logout failed:', error);
     } finally {
       setCsrfToken(null);
-      localStorage.removeItem('user');
-      localStorage.removeItem('token');
       setUser(null);
     }
   };
@@ -97,6 +107,7 @@ export const AuthProvider = ({ children }) => {
         isAuthenticated: !!user,
         login,
         logout,
+        completePasswordChange,
       }}
     >
       {children}

@@ -1,53 +1,29 @@
-import os
-import sys
-
-# Ensure root directory is in sys.path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
-
 from datetime import date, timedelta
 from sqlalchemy.orm import Session
 
-try:
-    from backend.app.database import engine, Base, SessionLocal
-    from backend.app.models import (
-        User,
-        UserRole,
-        StudentProfile,
-        DisciplineReview,
-        DisciplineStatus,
-        ReportCard,
-        ReportCardStatus,
-        Course,
-        CourseEnrollment,
-        TeacherProfile,
-    )
-    from backend.app.auth_utils import hash_password
-except ImportError:
-    from app.database import engine, Base, SessionLocal
-    from app.models import (
-        User,
-        UserRole,
-        StudentProfile,
-        DisciplineReview,
-        DisciplineStatus,
-        ReportCard,
-        ReportCardStatus,
-        Course,
-        CourseEnrollment,
-        TeacherProfile,
-    )
-    from app.auth_utils import hash_password
+from app.auth_utils import hash_password
+from app.config import IS_PRODUCTION
+from app.database import Base, SessionLocal, engine
+from app.models import (
+    User,
+    UserRole,
+    StudentProfile,
+    DisciplineReview,
+    DisciplineStatus,
+    ReportCard,
+    ReportCardStatus,
+    Course,
+    CourseEnrollment,
+    TeacherProfile,
+)
 
 
 def seed_data(db: Session):
-    """Seed the database with initial data: 1 Principal, 2 Teachers, 2 Parents, 2 Students, and demo records."""
-    if os.getenv("ENVIRONMENT", "development").lower() == "production":
+    if IS_PRODUCTION:
         raise RuntimeError("Demo seed data is disabled in production.")
 
-    # Reset / ensure tables exist
     Base.metadata.create_all(bind=engine)
 
-    # Check if data already seeded
     if db.query(User).first():
         print("Database already contains data. Skipping seeding.")
         return
@@ -98,7 +74,6 @@ def seed_data(db: Session):
     )
     db.add_all([parent1, parent2])
 
-    # Flush users so we get IDs
     db.flush()
 
     # 4. Students
@@ -119,7 +94,6 @@ def seed_data(db: Session):
     db.add_all([student1_user, student2_user])
     db.flush()
 
-    # Create Student Profiles
     profile1 = StudentProfile(
         user_id=student1_user.id,
         parent_id=parent1.id,
@@ -130,7 +104,7 @@ def seed_data(db: Session):
         user_id=student2_user.id,
         parent_id=parent2.id,
         grade_level="11th Grade",
-        pending_bio_changes="Requested updated emergency contact phone number to 555-0199.",
+        pending_bio_changes='{"full_name": "Mia R. Jenkins", "email": "mjenkins@student.school.edu"}',
     )
     db.add_all([profile1, profile2])
     db.flush()
@@ -197,7 +171,7 @@ def seed_data(db: Session):
     )
     db.add_all([rc1, rc2, rc3, rc4])
 
-    # 7. Demo Courses (course load is grouped by grade level)
+    # 7. Courses and enrollments
     course1 = Course(name="Algebra II", subject="Mathematics", grade_level="10th Grade", teacher_id=teacher1.id)
     course2 = Course(name="Chemistry Fundamentals", subject="Chemistry", grade_level="10th Grade", teacher_id=teacher1.id)
     course3 = Course(name="World History", subject="History", grade_level="10th Grade", teacher_id=teacher2.id)
@@ -207,7 +181,6 @@ def seed_data(db: Session):
     db.add_all([course1, course2, course3, course4, course5, course6])
     db.flush()
 
-    # Link each demo student to the courses that were previously shared by grade.
     for profile in (profile1, profile2):
         matching_courses = db.query(Course).filter(Course.grade_level == profile.grade_level).all()
         db.add_all(
@@ -215,7 +188,7 @@ def seed_data(db: Session):
             for course in matching_courses
         )
 
-    # 8. Demo Teacher Profile (only teacher1 has filled one out, to demo the empty state for teacher2)
+    # 8. Teacher profile (teacher2 is left without one)
     teacher1_profile = TeacherProfile(
         user_id=teacher1.id,
         phone="555-0142",
@@ -228,11 +201,11 @@ def seed_data(db: Session):
 
     db.commit()
     print("Seed data successfully created!")
-    print(f"Users created: Principal (1), Teachers (2), Parents (2), Students (2)")
-    print(f"Discipline logs created: 3")
-    print(f"Report Cards created: 4")
-    print(f"Courses created: 6")
-    print(f"Teacher profiles created: 1")
+    print("Users created: Principal (1), Teachers (2), Parents (2), Students (2)")
+    print("Discipline logs created: 3")
+    print("Report Cards created: 4")
+    print("Courses created: 6")
+    print("Teacher profiles created: 1")
 
 
 if __name__ == "__main__":

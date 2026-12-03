@@ -1,21 +1,13 @@
 import getpass
-import os
-import sys
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
-
-try:
-    from backend.app.auth_utils import hash_password
-    from backend.app.database import Base, SessionLocal, engine
-    from backend.app.models import User, UserRole
-except ImportError:
-    from app.auth_utils import hash_password
-    from app.database import Base, SessionLocal, engine
-    from app.models import User, UserRole
+from app.auth_utils import hash_password
+from app.config import IS_PRODUCTION
+from app.database import Base, SessionLocal, engine
+from app.models import User, UserRole
 
 
 def main():
-    if os.getenv("ENVIRONMENT", "development").lower() != "production":
+    if not IS_PRODUCTION:
         Base.metadata.create_all(bind=engine)
 
     username = input("Principal username: ").strip()

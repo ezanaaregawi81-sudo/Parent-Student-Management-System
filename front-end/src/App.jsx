@@ -1,6 +1,4 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-
-
 import { AuthProvider } from './context/AuthContext';
 import { useAuth } from './context/auth-context';
 import Login from './pages/Login';
@@ -10,10 +8,6 @@ import AdminDashboard from './pages/AdminDashboard';
 import StudentDashboard from './pages/StudentDashboard';
 import ProtectedRoute from './components/ProtectedRoute';
 
-/**
- * Root Redirect Handler:
- * Redirects logged-in users to their role dashboard, or unauthenticated users to /login.
- */
 const RootRedirect = () => {
   const { isAuthenticated, role, loading } = useAuth();
 
@@ -37,10 +31,6 @@ const RootRedirect = () => {
   return <Navigate to="/login" replace />;
 };
 
-/**
- * App Component:
- * Wraps router in AuthProvider context for global authentication state management.
- */
 function App() {
   return (
     <AuthProvider>

@@ -8,7 +8,6 @@ const SIZE_CLASSES = {
   xl: 'w-20 h-20 text-2xl',
 };
 
-// Small fixed palette so initials avatars still feel varied without any backend data.
 const PALETTE = [
   'bg-school-blue',
   'bg-school-red',
@@ -30,11 +29,6 @@ const getPaletteColor = (name) => {
   return PALETTE[hash % PALETTE.length];
 };
 
-/**
- * Avatar:
- * Renders a profile picture when `src` is provided, otherwise falls back to
- * a colored circle with the user's initials (or a generic icon if no name).
- */
 const Avatar = ({ src, name, size = 'md', className = '' }) => {
   const sizeClass = SIZE_CLASSES[size] || SIZE_CLASSES.md;
 
